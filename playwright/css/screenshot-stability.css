@@ -1,0 +1,21 @@
+/*
+ * Applied during toHaveScreenshot (Playwright stylePath).
+ * Not shipped to site visitors.
+ *
+ * Scrollbars — Linux Chrome can show/hide a classic scrollbar during
+ * full-page stitching, flipping layout width by about 15px between
+ * stability retries. Hiding the bar keeps the content box equal to the
+ * viewport for every capture.
+ */
+html,
+body,
+* {
+	scrollbar-width: none !important;
+	-ms-overflow-style: none !important;
+}
+
+*::-webkit-scrollbar {
+	display: none !important;
+	width: 0 !important;
+	height: 0 !important;
+}

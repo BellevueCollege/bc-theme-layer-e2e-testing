@@ -1,0 +1,42 @@
+{
+  "name": "bc-theme-layer-e2e-testing",
+  "version": "1.0.0",
+  "description": "Shared WordPress Playwright e2e runner for Bellevue College themes",
+  "license": "GPL-3.0-or-later",
+  "type": "module",
+  "bin": {
+    "bc-e2e": "./cli/bc-e2e.mjs"
+  },
+  "exports": {
+    "./playwright-config": "./playwright/create-config.js",
+    "./global-setup": "./playwright/global-setup.js",
+    "./fixture": "./playwright/fixture.js",
+    "./page": "./playwright/helpers/page.js",
+    "./editor": "./playwright/helpers/editor.js",
+    "./wp-cli": "./playwright/helpers/wp-cli.js",
+    "./navigation": "./playwright/helpers/navigation.js",
+    "./oho-views": "./playwright/helpers/oho-views.js",
+    "./tabcordion": "./playwright/helpers/tabcordion.js",
+    "./viewports": "./playwright/policy/viewports.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "cli/",
+    "playwright/",
+    "wordpress/",
+    "docs/",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0",
+    "npm": ">=12.0.0"
+  },
+  "peerDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.64.1",
+    "@wordpress/e2e-test-utils-playwright": "3.4.0",
+    "@wordpress/env": "12.1.0",
+    "@wordpress/scripts": "37.3.0"
+  }
+}
