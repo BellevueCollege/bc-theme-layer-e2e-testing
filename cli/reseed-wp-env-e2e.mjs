@@ -10,6 +10,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getThemeRoot } from '../playwright/helpers/config.js';
+import { clearE2eRuntimeCache } from '../playwright/helpers/wp-cli.js';
 
 const scriptsDirectory = path.dirname( fileURLToPath( import.meta.url ) );
 const projectRoot = getThemeRoot();
@@ -36,5 +37,6 @@ function runNodeScript( scriptName, scriptArguments ) {
 	}
 }
 
+clearE2eRuntimeCache();
 runNodeScript( 'run-wp-env-after-start.mjs', [ '--idempotent-only' ] );
 runNodeScript( 'verify-e2e-stack.mjs', [] );

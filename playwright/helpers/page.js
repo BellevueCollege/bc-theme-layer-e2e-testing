@@ -7,6 +7,8 @@ import { skipDuplicateBlockViewport } from '../policy/viewports.js';
 import { getLoadedE2eConfig } from './config.js';
 import { SCREENSHOT_MAX_DIFF_PIXEL_RATIO } from '../policy/screenshot.js';
 
+export { openSharedPage } from './shared-page.js';
+
 const VISIT_INTEGRATION_MAX_ATTEMPTS = 6;
 const VISIT_INTEGRATION_BASE_RETRY_DELAY_MS = 1_000;
 const FULL_PAGE_SCREENSHOT_TIMEOUT_MS = 60_000;
