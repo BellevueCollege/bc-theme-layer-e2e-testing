@@ -15,6 +15,7 @@ import {
 import { generateWpEnvE2eConfig } from './generate-wp-env-e2e.mjs';
 import { getLoadedE2eConfig, getThemeRoot } from '../playwright/helpers/config.js';
 import { spawnE2eWpCli } from '../playwright/helpers/wp-env-cli.js';
+import { clearE2eRuntimeCache } from '../playwright/helpers/wp-cli.js';
 
 const cliDirectory = path.dirname( fileURLToPath( import.meta.url ) );
 const projectRoot = getThemeRoot();
@@ -314,6 +315,7 @@ async function startE2eWpEnv() {
 	await generateWpEnvE2eConfig();
 	await ensureWpEnvCliReachable();
 	resetWpEnvDatabase();
+	clearE2eRuntimeCache();
 	runAfterStartAndVerify();
 	console.log( WP_ENV_E2E_READY_LOG );
 }

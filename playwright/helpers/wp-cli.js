@@ -1,5 +1,11 @@
 import { execSync, spawnSync } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import {
 	formatWpCliShellArgument,
@@ -21,6 +27,59 @@ const WP_ENV_BOOT_RETRY_DELAY_MS = 2_000;
 
 export const THEME_SLUG = String( getLoadedE2eConfig().themeSlug );
 export const THEME_PATH = getThemeContainerPath();
+
+const E2E_RUNTIME_CACHE_DIR = path.join( projectRoot, 'artifacts', 'e2e-seeds' );
+const E2E_RUNTIME_CACHE_PATH = path.join( E2E_RUNTIME_CACHE_DIR, 'runtime-cache.json' );
+
+/** @type {string | null} */
+let cachedCliContainerName = null;
+
+/**
+ * Drop host seed caches after wp-env reset or reseed.
+ *
+ * @return {void}
+ */
+export function clearE2eRuntimeCache() {
+	rmSync( E2E_RUNTIME_CACHE_DIR, { recursive: true, force: true } );
+}
+
+/**
+ * @return {Record<string, unknown>}
+ */
+function readE2eRuntimeCache() {
+	if ( ! existsSync( E2E_RUNTIME_CACHE_PATH ) ) {
+		return {};
+	}
+
+	try {
+		const parsed = JSON.parse( readFileSync( E2E_RUNTIME_CACHE_PATH, 'utf8' ) );
+		return parsed && typeof parsed === 'object' ? parsed : {};
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * @param {Record<string, unknown>} patch
+ * @return {void}
+ */
+function writeE2eRuntimeCache( patch ) {
+	mkdirSync( E2E_RUNTIME_CACHE_DIR, { recursive: true } );
+	const nextCache = { ...readE2eRuntimeCache(), ...patch };
+	writeFileSync(
+		E2E_RUNTIME_CACHE_PATH,
+		`${ JSON.stringify( nextCache ) }\n`,
+		'utf8'
+	);
+}
+
+/**
+ * @param {string} cacheKey
+ * @return {unknown}
+ */
+function readE2eRuntimeCacheValue( cacheKey ) {
+	return readE2eRuntimeCache()[ cacheKey ];
+}
 
 /**
  * Block until wp-env may have finished booting (cross-platform).
@@ -65,13 +124,86 @@ export function runE2eCli( command, options = {} ) {
 		`run --config=${ WP_ENV_E2E_CONFIG } cli ${ wpCommand }`;
 
 	for ( let attempt = 1; attempt <= WP_ENV_BOOT_RETRY_LIMIT; attempt++ ) {
-		const result = tryRunWpCliShellCommand( shellCommand, wpCommand, attempt );
+		const dockerResult = tryRunWpCliViaDocker( wpCommand, attempt );
+		const result =
+			dockerResult !== undefined
+				? dockerResult
+				: tryRunWpCliShellCommand( shellCommand, wpCommand, attempt );
 		if ( result !== null ) {
 			return result;
 		}
 	}
 
 	throw new Error( `WP-CLI failed after ${ WP_ENV_BOOT_RETRY_LIMIT } attempts.` );
+}
+
+/**
+ * @return {string | null}
+ */
+function resolveE2eCliContainerName() {
+	if ( cachedCliContainerName ) {
+		return cachedCliContainerName;
+	}
+
+	const listed = spawnSync( 'docker', [ 'ps', '--format', '{{.Names}}' ], {
+		encoding: 'utf8',
+	} );
+	if ( listed.status !== 0 ) {
+		return null;
+	}
+
+	const themeSlug = String( getLoadedE2eConfig().themeSlug );
+	const containerName = listed.stdout
+		.split( /\r?\n/ )
+		.map( ( name ) => name.trim() )
+		.find(
+			( name ) => name.includes( themeSlug ) && name.endsWith( '-cli-1' )
+		);
+
+	cachedCliContainerName = containerName || null;
+	return cachedCliContainerName;
+}
+
+/**
+ * Run WP-CLI through docker exec so each call skips the wp-env Node wrapper.
+ *
+ * @param {string} wpCommand
+ * @param {number} attempt
+ * @return {string | null | undefined} Output, retry signal, or undefined to fall back.
+ */
+function tryRunWpCliViaDocker( wpCommand, attempt ) {
+	const containerName = resolveE2eCliContainerName();
+	if ( ! containerName ) {
+		return undefined;
+	}
+
+	const result = spawnSync(
+		'docker',
+		[ 'exec', containerName, 'sh', '-lc', wpCommand ],
+		{
+			cwd: projectRoot,
+			encoding: 'utf8',
+			env: process.env,
+		}
+	);
+
+	if ( result.status === 0 ) {
+		return String( result.stdout || '' ).trim();
+	}
+
+	if (
+		isWpEnvNotInitialized( result ) &&
+		attempt < WP_ENV_BOOT_RETRY_LIMIT
+	) {
+		waitForWpEnvBootRetry();
+		return null;
+	}
+
+	if ( result.error ) {
+		return undefined;
+	}
+
+	throwWpCliFailure( wpCommand, result );
 }
 
 /**
@@ -153,7 +285,17 @@ export function uploadTestImage() {
 		return cachedTestImageAttachmentId;
 	}
 
+	const cachedAttachmentId = readE2eRuntimeCacheValue( 'testImageAttachmentId' );
+	if ( typeof cachedAttachmentId === 'number' && cachedAttachmentId > 0 ) {
+		cachedTestImageAttachmentId = cachedAttachmentId;
+		setAnnouncementBannerTestImageAlt( cachedTestImageAttachmentId );
+		return cachedTestImageAttachmentId;
+	}
+
 	cachedTestImageAttachmentId = importTestImageAttachment();
+	writeE2eRuntimeCache( {
+		testImageAttachmentId: cachedTestImageAttachmentId,
+	} );
 	return cachedTestImageAttachmentId;
 }
 
@@ -177,6 +319,16 @@ export function seedBlockFrontendPages( blockName, variants ) {
 		return cachedBlockFrontendPagesByBlock[ blockName ];
 	}
 
+	const cachedPages = readE2eRuntimeCacheValue( 'blockFrontendPages' );
+	if (
+		cachedPages &&
+		typeof cachedPages === 'object' &&
+		cachedPages[ blockName ]
+	) {
+		cachedBlockFrontendPagesByBlock[ blockName ] = cachedPages[ blockName ];
+		return cachedBlockFrontendPagesByBlock[ blockName ];
+	}
+
 	writeFileSync(
 		blockFrontendSeedRequestPath,
 		JSON.stringify( { blockName, variants } ),
@@ -189,6 +341,15 @@ export function seedBlockFrontendPages( blockName, variants ) {
 	const result = runE2eCli( `wp eval-file ${ THEME_PATH }/${ seedFile }` );
 	const parsed = JSON.parse( result );
 	cachedBlockFrontendPagesByBlock[ blockName ] = parsed;
+	const previousPages = readE2eRuntimeCacheValue( 'blockFrontendPages' );
+	writeE2eRuntimeCache( {
+		blockFrontendPages: {
+			...( previousPages && typeof previousPages === 'object'
+				? previousPages
+				: {} ),
+			[ blockName ]: parsed,
+		},
+	} );
 	return parsed;
 }
 
@@ -256,13 +417,21 @@ export function seedCoreSiteData() {
 		return cachedCoreSiteSeed;
 	}
 
+	const cachedCoreMap = readE2eRuntimeCacheValue( 'coreSiteSeed' );
+	if ( cachedCoreMap && typeof cachedCoreMap === 'object' ) {
+		cachedCoreSiteSeed = cachedCoreMap;
+		return cachedCoreSiteSeed;
+	}
+
 	const fromDatabase = tryLoadCoreSiteSeedFromDatabase();
 	if ( fromDatabase ) {
 		cachedCoreSiteSeed = fromDatabase;
+		writeE2eRuntimeCache( { coreSiteSeed: cachedCoreSiteSeed } );
 		return cachedCoreSiteSeed;
 	}
 
 	cachedCoreSiteSeed = evalThemeSeedFile( seedFile, getCoreSiteSeedUrl() );
+	writeE2eRuntimeCache( { coreSiteSeed: cachedCoreSiteSeed } );
 	return cachedCoreSiteSeed;
 }
 
@@ -315,15 +484,23 @@ export function seedIntegrationData() {
 		return cachedIntegrationSeed;
 	}
 
+	const cachedIntegrationMap = readE2eRuntimeCacheValue( 'integrationSeed' );
+	if ( cachedIntegrationMap && typeof cachedIntegrationMap === 'object' ) {
+		cachedIntegrationSeed = cachedIntegrationMap;
+		return cachedIntegrationSeed;
+	}
+
 	seedCoreSiteData();
 
 	const fromDatabase = tryLoadIntegrationSeedFromDatabase();
 	if ( fromDatabase ) {
 		cachedIntegrationSeed = fromDatabase;
+		writeE2eRuntimeCache( { integrationSeed: cachedIntegrationSeed } );
 		return cachedIntegrationSeed;
 	}
 
 	cachedIntegrationSeed = runIntegrationSeedPhp();
+	writeE2eRuntimeCache( { integrationSeed: cachedIntegrationSeed } );
 	return cachedIntegrationSeed;
 }
 
@@ -360,6 +537,7 @@ export function warmE2eSeedCachesFromDatabase() {
 		const coreMap = tryLoadCoreSiteSeedFromDatabase();
 		if ( coreMap ) {
 			cachedCoreSiteSeed = coreMap;
+			writeE2eRuntimeCache( { coreSiteSeed: coreMap } );
 		}
 	}
 
@@ -367,6 +545,7 @@ export function warmE2eSeedCachesFromDatabase() {
 		const fromDatabase = tryLoadIntegrationSeedFromDatabase();
 		if ( fromDatabase ) {
 			cachedIntegrationSeed = fromDatabase;
+			writeE2eRuntimeCache( { integrationSeed: fromDatabase } );
 		}
 	}
 }
